@@ -1,5 +1,5 @@
 
-CC = clang
+CC = cc
 CFLAGS = -Wall -Wextra -Wpedantic -I./include
 LDFLAGS = -lcrypto
 

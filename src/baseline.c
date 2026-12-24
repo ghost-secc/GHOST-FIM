@@ -1,11 +1,42 @@
+#include <stdint.h>
+#include <inttypes.h>
 #include <string.h>
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include "baseline.h"
+#include "cli.h"
 #include <openssl/sha.h>
 #include <sys/stat.h>
 #include <errno.h>
 #include <ctype.h>
+
+static int is_unsigned_decimal(const char *value)
+{
+    if (value == NULL || *value == '\0')
+        return 0;
+
+    for (size_t i = 0; value[i] != '\0'; i++)
+    {
+        if (value[i] < '0' || value[i] > '9')
+            return 0;
+    }
+
+    return 1;
+}
+
+static int is_signed_decimal(const char *value)
+{
+    if (value == NULL || *value == '\0')
+        return 0;
+
+    if (*value == '-')
+        value++;
+
+    return is_unsigned_decimal(value);
+}
+
+
 FILE *create_baseline(const char *filename)
 {
     FILE *ptr = fopen(filename, "w");
@@ -30,77 +61,53 @@ if(fclose(baseline)!=0)
 }
 return 1;
 }
+
 int save_baseline_entry(FILE *baseline, const char *filepath,
                         const unsigned char *hash,
                         const struct stat *meta)
 {
-    if (baseline == NULL || filepath == NULL || hash == NULL || meta == NULL)
+    if (baseline == NULL || filepath == NULL ||
+        hash == NULL || meta == NULL)
     {
-        printf("Baseline Entry Invalid\n");
+        fprintf(stderr, "Baseline Entry Invalid\n");
         return 0;
     }
 
-    // Write file path
+    if (strpbrk(filepath, "|\n\r") != NULL)
+    {
+        fprintf(stderr, "Unsupported Character in File Path: %s\n",
+                filepath);
+        return 0;
+    }
+
+    if (meta->st_size < 0)
+    {
+        fprintf(stderr, "Invalid File Size\n");
+        return 0;
+    }
+
     if (fprintf(baseline, "%s|", filepath) < 0)
-    {
-        printf("Baseline Path Write Failed\n");
         return 0;
-    }
 
-    // Write SHA-256 hash
     for (int i = 0; i < SHA256_DIGEST_LENGTH; i++)
     {
         if (fprintf(baseline, "%02x", hash[i]) < 0)
-        {
-            printf("Baseline Hash Write Failed\n");
             return 0;
-        }
     }
 
-    // Write file size
-    if (fprintf(baseline, "|%ld", (long)meta->st_size) < 0)
+    if (fprintf(baseline, "|%jd|%o|%ju|%ju|%jd\n",
+                (intmax_t)meta->st_size,
+                (unsigned int)(meta->st_mode & 07777),
+                (uintmax_t)meta->st_uid,
+                (uintmax_t)meta->st_gid,
+                (intmax_t)meta->st_mtime) < 0)
     {
-        printf("Baseline Size Write Failed\n");
-        return 0;
-    }
-// Save file permissions
-if (fprintf(baseline, "|%o", (unsigned int)(meta->st_mode & 07777)) < 0)
-{
-    printf("Baseline Permission Write Failed\n");
-    return 0;
-}
-
-// Save owner UID
-if (fprintf(baseline, "|%u", (unsigned int)meta->st_uid) < 0)
-{
-    printf("Baseline UID Write Failed\n");
-    return 0;
-}
-
-// Save group GID
-if (fprintf(baseline, "|%u", (unsigned int)meta->st_gid) < 0)
-{
-    printf("Baseline GID Write Failed\n");
-    return 0;
-}
-
-// Save modification time
-if (fprintf(baseline, "|%ld", (long)meta->st_mtime) < 0)
-{
-    printf("Baseline Modification Time Write Failed\n");
-    return 0;
-}
-
-    // Write newline
-    if (fprintf(baseline, "\n") < 0)
-    {
-        printf("Baseline Newline Write Failed\n");
+        fprintf(stderr, "Baseline Entry Write Failed\n");
         return 0;
     }
 
     return 1;
 }
-
 
 int validate_baseline(FILE *baseline)
 {
@@ -214,9 +221,9 @@ int validate_baseline(FILE *baseline)
         *perm_sep = '\0';
 
         errno = 0;
-        long file_size = strtol(size, &endptr, 10);
+        intmax_t file_size = strtoimax(size, &endptr, 10);
 
-        if (errno == ERANGE || endptr == size ||
+        if (!is_unsigned_decimal(size) || errno == ERANGE || endptr == size ||
             *endptr != '\0' || file_size < 0)
         {
             printf("Invalid Baseline Size\n");
@@ -273,7 +280,7 @@ int validate_baseline(FILE *baseline)
 
         *gid_sep = '\0';
 
-        if (uid[0] < '0' || uid[0] > '9')
+        if (!is_unsigned_decimal(uid))
         {
             printf("Invalid Baseline UID\n");
             valid = 0;
@@ -281,7 +288,7 @@ int validate_baseline(FILE *baseline)
         }
 
         errno = 0;
-        unsigned long owner = strtoul(uid, &endptr, 10);
+        uintmax_t owner = strtoumax(uid, &endptr, 10);
 
         if (errno == ERANGE || endptr == uid || *endptr != '\0')
         {
@@ -303,7 +310,7 @@ int validate_baseline(FILE *baseline)
 
         *mtime_sep = '\0';
 
-        if (gid[0] < '0' || gid[0] > '9')
+        if (!is_unsigned_decimal(gid))
         {
             printf("Invalid Baseline GID\n");
             valid = 0;
@@ -311,7 +318,7 @@ int validate_baseline(FILE *baseline)
         }
 
         errno = 0;
-        unsigned long group = strtoul(gid, &endptr, 10);
+        uintmax_t group = strtoumax(gid, &endptr, 10);
 
         if (errno == ERANGE || endptr == gid || *endptr != '\0')
         {
@@ -331,9 +338,9 @@ int validate_baseline(FILE *baseline)
         }
 
         errno = 0;
-        (void)strtol(mtime, &endptr, 10);
+        (void)strtoimax(mtime, &endptr, 10);
 
-        if (errno == ERANGE || endptr == mtime || *endptr != '\0')
+        if (!is_signed_decimal(mtime) || errno == ERANGE || endptr == mtime || *endptr != '\0')
         {
             printf("Invalid Baseline Modification Time\n");
             valid = 0;
@@ -358,9 +365,10 @@ int validate_baseline(FILE *baseline)
 
 
 void read_baseline(FILE *baseline, const char *filepath,
-                   const unsigned char *hash, const struct stat *meta)
+                   const unsigned char *hash, const struct stat *meta,
+                   ScanStats *stats)
 {
-    if (baseline == NULL || hash == NULL || filepath == NULL || meta == NULL)
+    if (baseline == NULL || hash == NULL || filepath == NULL || meta == NULL || stats == NULL)
     {
         printf("Baseline File Read Failed\n");
         return;
@@ -377,6 +385,7 @@ void read_baseline(FILE *baseline, const char *filepath,
     current_hash[SHA256_DIGEST_LENGTH * 2] = '\0';
 
     int found = 0;
+    int status_counted = 0;
 
     rewind(baseline);
 
@@ -471,7 +480,7 @@ void read_baseline(FILE *baseline, const char *filepath,
         char *endptr;
 
         errno = 0;
-        long stored_file_size = strtol(stored_size, &endptr, 10);
+        intmax_t stored_file_size = strtoimax(stored_size, &endptr, 10);
 
         if (errno == ERANGE || stored_size[0] == '\0' ||
             endptr == stored_size || *endptr != '\0' ||
@@ -493,7 +502,7 @@ void read_baseline(FILE *baseline, const char *filepath,
         }
 
         errno = 0;
-        unsigned long stored_owner = strtoul(stored_uid, &endptr, 10);
+        uintmax_t stored_owner = strtoumax(stored_uid, &endptr, 10);
 
         if (errno == ERANGE || stored_uid[0] == '\0' ||
             endptr == stored_uid || *endptr != '\0')
@@ -503,7 +512,7 @@ void read_baseline(FILE *baseline, const char *filepath,
         }
 
         errno = 0;
-        unsigned long stored_group = strtoul(stored_gid, &endptr, 10);
+        uintmax_t stored_group = strtoumax(stored_gid, &endptr, 10);
 
         if (errno == ERANGE || stored_gid[0] == '\0' ||
             endptr == stored_gid || *endptr != '\0')
@@ -513,7 +522,7 @@ void read_baseline(FILE *baseline, const char *filepath,
         }
 
         errno = 0;
-        long stored_modified = strtol(stored_mtime, &endptr, 10);
+        intmax_t stored_modified = strtoimax(stored_mtime, &endptr, 10);
 
         if (errno == ERANGE || stored_mtime[0] == '\0' ||
             endptr == stored_mtime || *endptr != '\0')
@@ -526,18 +535,25 @@ void read_baseline(FILE *baseline, const char *filepath,
         {
             found = 1;
 
-            if (strcmp(stored_hash, current_hash) == 0 &&
-                stored_file_size == (long)meta->st_size &&
-                stored_permissions == (unsigned long)(meta->st_mode & 07777) &&
-                stored_owner == (unsigned long)meta->st_uid &&
-                stored_group == (unsigned long)meta->st_gid &&
-                stored_modified == (long)meta->st_mtime)
+            if (status_counted == 0)
             {
-                printf("File: %s : UNCHANGED\n", filepath);
-            }
-            else
-            {
-                printf("File: %s : MODIFIED\n", filepath);
+                if (strcmp(stored_hash, current_hash) == 0 &&
+                    stored_file_size == (intmax_t)meta->st_size &&
+                    stored_permissions == (unsigned long)(meta->st_mode & 07777) &&
+                    stored_owner == (uintmax_t)meta->st_uid &&
+                    stored_group == (uintmax_t)meta->st_gid &&
+                    stored_modified == (intmax_t)meta->st_mtime)
+                {
+                    printf("%sFile: %s : UNCHANGED%s\n", COLOR_GREEN, filepath, COLOR_RESET);
+                    stats->unchanged++;
+                }
+                else
+                {
+                    printf("%sFile: %s : MODIFIED%s\n", COLOR_RED, filepath, COLOR_RESET);
+                    stats->modified++;
+                }
+
+                status_counted = 1;
             }
         }
     }
@@ -550,13 +566,14 @@ void read_baseline(FILE *baseline, const char *filepath,
 
     if (found == 0)
     {
-        printf("File: %s : NEW FILE\n", filepath);
+        printf("%sFile: %s : NEW FILE%s\n", COLOR_YELLOW, filepath, COLOR_RESET);
+        stats->new_files++;
     }
 }
 
-void check_deleted_files(FILE *baseline, const char *directory)
+void check_deleted_files(FILE *baseline, const char *directory, ScanStats *stats)
 {
-    if (baseline == NULL || directory == NULL)
+    if (baseline == NULL || directory == NULL || stats == NULL)
     {
         printf("Deleted File Check Failed\n");
         return;
@@ -630,7 +647,8 @@ void check_deleted_files(FILE *baseline, const char *directory)
 
         if (stat(line, &var) == -1 && errno == ENOENT)
         {
-            printf("File: %s : DELETED\n", line);
+            printf("%sFile: %s : DELETED%s\n", COLOR_RED, line, COLOR_RESET);
+            stats->deleted++;
         }
     }
     if (ferror(baseline))
@@ -644,7 +662,7 @@ int generate_report(const char *filename)
 {
     if (filename == NULL)
     {
-        printf("Invalid Report Filename\n");
+        printf("%sInvalid Report Filename%s\n", COLOR_RED, COLOR_RESET);
         return 0;
     }
 
@@ -652,25 +670,26 @@ int generate_report(const char *filename)
 
     if (baseline == NULL)
     {
-        printf("Report File Open Failed\n");
+        printf("%sReport File Open Failed%s\n", COLOR_RED, COLOR_RESET);
         return 0;
     }
 
     if (validate_baseline(baseline) == 0)
     {
-        printf("Report Aborted: Invalid Baseline\n");
+        printf("%sReport Aborted: Invalid Baseline%s\n", COLOR_RED, COLOR_RESET);
         fclose(baseline);
         return 0;
     }
 
     char line[4096];
-    int file_count = 0;
+    unsigned long file_count = 0;
 
-    printf("\n");
-    printf("========================================\n");
-    printf("       FILE INTEGRITY MONITOR\n");
-    printf("            BASELINE REPORT\n");
-    printf("========================================\n");
+    printf("\n%s+==============================================================+%s\n",
+           COLOR_CYAN, COLOR_RESET);
+    printf("%s|                  FIM BASELINE REPORT                         |%s\n",
+           COLOR_CYAN, COLOR_RESET);
+    printf("%s+==============================================================+%s\n",
+           COLOR_CYAN, COLOR_RESET);
 
     rewind(baseline);
 
@@ -690,37 +709,67 @@ int generate_report(const char *filename)
             permissions == NULL || uid == NULL ||
             gid == NULL || mtime == NULL)
         {
-            printf("Report Entry Read Failed\n");
+            printf("%sReport Entry Read Failed%s\n", COLOR_RED, COLOR_RESET);
             fclose(baseline);
             return 0;
         }
 
         file_count++;
 
-        printf("\n----------------------------------------\n");
-        printf("File %d\n", file_count);
-        printf("----------------------------------------\n");
+        printf("\n%s+--------------------------------------------------------------+%s\n",
+               COLOR_BLUE, COLOR_RESET);
+        printf("%s| FILE %-54lu |%s\n",
+               COLOR_BLUE, file_count, COLOR_RESET);
+        printf("%s+--------------------------------------------------------------+%s\n",
+               COLOR_BLUE, COLOR_RESET);
 
-        printf("Path          : %s\n", path);
-        printf("SHA-256       : %s\n", hash);
-        printf("File Size     : %s bytes\n", size);
-        printf("Permissions   : %s\n", permissions);
-        printf("Owner UID     : %s\n", uid);
-        printf("Group GID     : %s\n", gid);
-        printf("Modified Time : %s\n", mtime);
+        printf("%sPath          :%s %s\n", COLOR_CYAN, COLOR_RESET, path);
+        printf("%sSHA-256       :%s %s\n", COLOR_CYAN, COLOR_RESET, hash);
+        printf("%sFile Size     :%s %s bytes\n", COLOR_CYAN, COLOR_RESET, size);
+        unsigned long permission_value = strtoul(permissions, NULL, 8);
+        printf("%sPermissions   :%s %04lo\n",
+               COLOR_CYAN, COLOR_RESET, permission_value);
+        printf("%sOwner UID     :%s %s\n", COLOR_CYAN, COLOR_RESET, uid);
+        printf("%sGroup GID     :%s %s\n", COLOR_CYAN, COLOR_RESET, gid);
+        char *time_end = NULL;
+        errno = 0;
+        intmax_t timestamp = strtoimax(mtime, &time_end, 10);
+        time_t modified_time = (time_t)timestamp;
+        struct tm time_info;
+        char formatted_time[64];
+
+        if (errno != ERANGE && time_end != mtime &&
+            *time_end == '\0' &&
+            (intmax_t)modified_time == timestamp &&
+            localtime_r(&modified_time, &time_info) != NULL &&
+            strftime(formatted_time, sizeof(formatted_time),
+                     "%Y-%m-%d %H:%M:%S %Z", &time_info) > 0)
+        {
+            printf("%sModified Time :%s %s\n",
+                   COLOR_CYAN, COLOR_RESET, formatted_time);
+        }
+        else
+        {
+            printf("%sModified Time :%s %s (Unix Timestamp)\n",
+                   COLOR_CYAN, COLOR_RESET, mtime);
+        }
     }
 
     if (ferror(baseline))
     {
-        printf("Report Read Error\n");
+        printf("%sReport Read Error%s\n", COLOR_RED, COLOR_RESET);
         fclose(baseline);
         return 0;
     }
 
-    printf("\n========================================\n");
-    printf("Total Files : %d\n", file_count);
-    printf("          REPORT COMPLETED\n");
-    printf("========================================\n");
+    printf("\n%s+==============================================================+%s\n",
+           COLOR_CYAN, COLOR_RESET);
+    printf("%s| TOTAL BASELINE FILES : %-36lu |%s\n",
+           COLOR_CYAN, file_count, COLOR_RESET);
+    printf("%s|                 REPORT COMPLETED                             |%s\n",
+           COLOR_GREEN, COLOR_RESET);
+    printf("%s+==============================================================+%s\n",
+           COLOR_CYAN, COLOR_RESET);
 
     fclose(baseline);
     return 1;

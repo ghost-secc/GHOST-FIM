@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <openssl/sha.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 #include "cli.h"
 #include <sys/stat.h>
@@ -14,7 +15,7 @@
 #include <grp.h>
 int main(int argc, char *argv[])
 {
-    printf("File Integrity Monitor\n");
+    show_banner();
     unsigned char hash[SHA256_DIGEST_LENGTH];
     if (argc == 1)
     {
@@ -78,6 +79,8 @@ if (baseline == NULL)
     return 1;
 }
 
+int init_failed = 0;
+
 while ((entry = readdir(dir)) != NULL)
 {
 if (strcmp(entry->d_name, ".") != 0 &&
@@ -86,14 +89,21 @@ if (strcmp(entry->d_name, ".") != 0 &&
     struct stat meta;
     char permissions[11]="----------";
     char full_path[1024];
-    snprintf(full_path, sizeof(full_path), "%s%s%s", argv[2],
-         (argv[2][strlen(argv[2])-1] == '/' ? "" : "/"),
-         entry->d_name);
+    int path_length = snprintf(full_path, sizeof(full_path), "%s%s%s", argv[2],
+        (argv[2][strlen(argv[2])-1] == '/' ? "" : "/"),
+        entry->d_name);
+    if (path_length < 0 || (size_t)path_length >= sizeof(full_path))
+    {
+        fprintf(stderr, "File Path Too Long: %s\n", entry->d_name);
+        init_failed = 1;
+        break;
+    }
     int result = stat(full_path, &meta);
     if (result == -1)
     {
         perror("stat");
-        continue;
+        init_failed = 1;
+        break;
     }
     struct  passwd* user_info;
     user_info = getpwuid(meta.st_uid);
@@ -209,7 +219,9 @@ if (strcmp(entry->d_name, ".") != 0 &&
         printf("SHA-256 : ");
     if (save_baseline_entry(baseline, full_path, hash,&meta) == 0)
 {
-    printf("Baseline Entry Save Failed\n");
+    fprintf(stderr, "Baseline Entry Save Failed\n");
+    init_failed = 1;
+    break;
 }
         for (int i = 0; i < SHA256_DIGEST_LENGTH; i++)
         {
@@ -219,21 +231,29 @@ if (strcmp(entry->d_name, ".") != 0 &&
     }
     else
     {
-        printf("SHA-256 Calculation Failed\n");
+        fprintf(stderr, "SHA-256 Calculation Failed\n");
+        init_failed = 1;
+        break;
     }
 }
-    printf("File Size: %ld bytes\n", (long)meta.st_size);
-    printf("Inode Number : %ld\n", meta.st_ino);
-    printf("Owner User ID : %u\n", meta.st_uid);
-    printf("Group ID : %u\n", meta.st_gid);
-    printf("Hard Link Count : %u\n", meta.st_nlink);
+    printf("File Size: %jd bytes\n", (intmax_t)meta.st_size);
+    printf("Inode Number : %ju\n", (uintmax_t)meta.st_ino);
+    printf("Owner User ID : %ju\n", (uintmax_t)meta.st_uid);
+    printf("Group ID : %ju\n", (uintmax_t)meta.st_gid);
+    printf("Hard Link Count : %ju\n", (uintmax_t)meta.st_nlink);
     printf("Last Modified : %s", ctime(&meta.st_mtime));
     printf("Last Accessed : %s", ctime(&meta.st_atime));
 }
 }
 closedir(dir);
+
 if (close_baseline(baseline) == 0)
+    init_failed = 1;
+
+if (init_failed)
 {
+    remove("baseline.txt");
+    fprintf(stderr, "Initialization Failed: Baseline was not completed.\n");
     return 1;
 }
 
@@ -291,19 +311,29 @@ if (validate_baseline(baseline) == 0)
     return 1;
 }
 
+ScanStats stats = {0};
+int scan_failed = 0;
+
 struct dirent *entry;
 while ((entry = readdir(dir)) != NULL)
 {
 if(strcmp(entry->d_name,".")!=0 && strcmp(entry->d_name,"..")!=0)
 {
     char full_path[1024];
-   snprintf(full_path, sizeof(full_path), "%s%s%s", argv[2],
-         (argv[2][strlen(argv[2])-1] == '/' ? "" : "/"),
-         entry->d_name);
+   int path_length = snprintf(full_path, sizeof(full_path), "%s%s%s", argv[2],
+       (argv[2][strlen(argv[2])-1] == '/' ? "" : "/"),
+       entry->d_name);
+   if (path_length < 0 || (size_t)path_length >= sizeof(full_path))
+   {
+       fprintf(stderr, "File Path Too Long: %s\n", entry->d_name);
+       scan_failed = 1;
+       continue;
+   }
     struct stat meta;
     if(stat(full_path, &meta)==-1)
     {
         printf("Scan File Stat Failed\n");
+        scan_failed = 1;
         continue;
     }
     if (S_ISREG(meta.st_mode))
@@ -311,19 +341,40 @@ if(strcmp(entry->d_name,".")!=0 && strcmp(entry->d_name,"..")!=0)
 if(calculate_sha256(full_path,hash)!=1)
 {
     printf("Scan SHA-256 Calculation Failed\n");
+    scan_failed = 1;
     continue;
 }
 else{
     rewind(baseline);
-    read_baseline(baseline, full_path, hash,&meta);
+    read_baseline(baseline, full_path, hash, &meta, &stats);
 }
 }
 }
 }
-check_deleted_files(baseline, argv[2]);
+check_deleted_files(baseline, argv[2], &stats);
 closedir(dir);
 fclose(baseline);
-printf("Scan Completed\n");
+
+if (scan_failed)
+{
+    fprintf(stderr, "Scan Aborted: One or more files could not be processed.\n");
+    return 1;
+}
+
+unsigned long total = stats.unchanged + stats.modified +
+                      stats.new_files + stats.deleted;
+
+printf("\n%s+----------------------------------+%s\n", COLOR_CYAN, COLOR_RESET);
+printf("%s|           SCAN SUMMARY           |%s\n", COLOR_CYAN, COLOR_RESET);
+printf("%s+----------------------------------+%s\n", COLOR_CYAN, COLOR_RESET);
+printf("%s|%s Unchanged Files : %-14lu %s|%s\n", COLOR_CYAN, COLOR_RESET, stats.unchanged, COLOR_CYAN, COLOR_RESET);
+printf("%s|%s Modified Files  : %-14lu %s|%s\n", COLOR_CYAN, COLOR_RESET, stats.modified, COLOR_CYAN, COLOR_RESET);
+printf("%s|%s New Files       : %-14lu %s|%s\n", COLOR_CYAN, COLOR_RESET, stats.new_files, COLOR_CYAN, COLOR_RESET);
+printf("%s|%s Deleted Files   : %-14lu %s|%s\n", COLOR_CYAN, COLOR_RESET, stats.deleted, COLOR_CYAN, COLOR_RESET);
+printf("%s+----------------------------------+%s\n", COLOR_CYAN, COLOR_RESET);
+printf("%s|%s Total Events     : %-14lu %s|%s\n", COLOR_CYAN, COLOR_RESET, total, COLOR_CYAN, COLOR_RESET);
+printf("%s+----------------------------------+%s\n", COLOR_CYAN, COLOR_RESET);
+printf("%sScan Completed Successfully%s\n", COLOR_GREEN, COLOR_RESET);
 
         }
     else if (strcmp(argv[1], "report") == 0)

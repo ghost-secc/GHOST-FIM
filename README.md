@@ -18,14 +18,14 @@ FIM creates a baseline of file integrity information and compares subsequent sca
 ## Requirements
 
 - Linux operating system.
-- Clang compiler.
+- GCC or Clang C compiler.
 - GNU Make.
 - OpenSSL development library.
 
 ### Ubuntu Dependencies
 
     sudo apt update
-    sudo apt install clang make libssl-dev
+    sudo apt install build-essential clang make libssl-dev
 
 ## Project Structure
 
@@ -63,9 +63,9 @@ The executable `fim` will be generated in the project root.
 
     ./fim init /path/to/directory
 
-Validates the directory, collects file metadata, calculates SHA-256 hashes for regular files and saves entries in `baseline.txt`.
+Validates the directory, collects file metadata, calculates SHA-256 hashes for regular files and saves entries in `baseline.txt` in the current working directory.
 
-**Warning:** Running `init` again overwrites the existing baseline.
+**Warning:** Running `init` again overwrites the existing baseline. Run FIM commands from a consistent working directory so the same baseline file is used.
 
 ### 2. Scan a directory
 
@@ -106,10 +106,11 @@ Each entry follows this format:
 
 Development testing includes:
 
-- Compilation with Clang warning flags.
+- Compilation with GCC and Clang using `-Wall -Wextra -Wpedantic`.
 - Baseline creation and scanning.
 - Detection of modified, unchanged, new and deleted files.
 - Directory paths with trailing slashes.
+- Filenames containing spaces.
 - Empty directory handling.
 - Invalid baseline entry detection.
 - Missing baseline handling.
@@ -123,13 +124,14 @@ Development testing includes:
 - Reports show stored baseline information, not historical scan events.
 - The baseline is stored locally and is not cryptographically authenticated.
 - Intended for defensive monitoring on systems you own or are authorized to administer.
+- Supports non-recursive scanning of regular files directly inside the target directory.
 
 ## Technologies Used
 
 - C
 - POSIX/Linux system calls
 - OpenSSL EVP and SHA-256
-- Clang
+- GCC / Clang
 - GNU Make
 
 ## License
