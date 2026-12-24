@@ -1,0 +1,14 @@
+# Compiled executable
+fim
+
+# Local baseline data
+baseline.txt
+baseline-backup.txt
+
+# Temporary files
+*.tmp
+*.log
+
+# Editor and OS files
+.vscode/
+.DS_Store
