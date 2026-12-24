@@ -136,4 +136,11 @@ Development testing includes:
 
 ## License
 
-No license has been selected yet. Add an appropriate license before granting open-source reuse and distribution permissions.
+GHOST-FIM is distributed under the GHOST-FIM Custom Source-Available
+License.
+
+Users may download, install, and use an unmodified copy. Modification
+and redistribution require prior written permission from the copyright
+holder.
+
+See [LICENSE](LICENSE) for the complete terms.

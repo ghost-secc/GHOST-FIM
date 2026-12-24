@@ -697,13 +697,15 @@ int generate_report(const char *filename)
     {
         line[strcspn(line, "\n")] = '\0';
 
-        char *path = strtok(line, "|");
-        char *hash = strtok(NULL, "|");
-        char *size = strtok(NULL, "|");
-        char *permissions = strtok(NULL, "|");
-        char *uid = strtok(NULL, "|");
-        char *gid = strtok(NULL, "|");
-        char *mtime = strtok(NULL, "|");
+        char *saveptr = NULL;
+
+        char *path = strtok_r(line, "|", &saveptr);
+        char *hash = strtok_r(NULL, "|", &saveptr);
+        char *size = strtok_r(NULL, "|", &saveptr);
+        char *permissions = strtok_r(NULL, "|", &saveptr);
+        char *uid = strtok_r(NULL, "|", &saveptr);
+        char *gid = strtok_r(NULL, "|", &saveptr);
+        char *mtime = strtok_r(NULL, "|", &saveptr);
 
         if (path == NULL || hash == NULL || size == NULL ||
             permissions == NULL || uid == NULL ||
